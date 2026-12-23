@@ -1,6 +1,8 @@
 import torch
 from torch import nn
-from mamba_ssm import Mamba
+# The published checkpoints were trained with Mamba-1.  Use the portable
+# reference implementation so inference does not require CUDA-only extensions.
+from .mamba_compat import Mamba
 import torch.nn.functional as F
 from .layers import ChebGraphConv, GraphConvolution
 

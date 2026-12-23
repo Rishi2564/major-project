@@ -1,4 +1,3 @@
-
 import json
 import os
 import random
@@ -18,7 +17,7 @@ from utils import get_data, get_auc
 
 
 # --------------------------------------------------
-# DEVICE CONFIGURATION: APPLE SILICON / CUDA / CPU
+# DEVICE CONFIGURATION
 # --------------------------------------------------
 
 def get_device():
@@ -59,6 +58,7 @@ def SET_Random(seed):
 def get_dataset_paths(root_path, dataset, task):
 
     if dataset == "TADPOLE":
+
         data_path = os.path.join(
             root_path,
             "DATASET",
@@ -74,6 +74,7 @@ def get_dataset_paths(root_path, dataset, task):
         )
 
     elif dataset == "ADNI":
+
         data_path = os.path.join(
             root_path,
             "DATASET",
@@ -89,6 +90,7 @@ def get_dataset_paths(root_path, dataset, task):
         )
 
     elif dataset == "ABIDE":
+
         data_path = os.path.join(
             root_path,
             "DATASET",
@@ -104,6 +106,7 @@ def get_dataset_paths(root_path, dataset, task):
         )
 
     elif dataset == "ABIDE-5":
+
         data_path = os.path.join(
             root_path,
             "DATASET",
@@ -122,6 +125,7 @@ def get_dataset_paths(root_path, dataset, task):
         raise ValueError(f"Unsupported dataset: {dataset}")
 
     for path in [data_path, dict_path]:
+
         if not os.path.isfile(path):
             raise FileNotFoundError(
                 f"Required dataset file not found: {path}"
@@ -170,8 +174,11 @@ if __name__ == "__main__":
     print("KNN:", k_nearest_neighobrs)
     print("========================================\n")
 
-    # Original hyperparameters
-    Save_Model = False
+    # --------------------------------------------------
+    # HYPERPARAMETERS
+    # --------------------------------------------------
+
+    Save_Model = True
     CALR = True
 
     weight_decay = 0.0009
@@ -194,7 +201,10 @@ if __name__ == "__main__":
     K = 1
     GCN_Model = "Cheby_GCN"
 
-    # Device and seed
+    # --------------------------------------------------
+    # DEVICE AND SEED
+    # --------------------------------------------------
+
     SET_Random(Random_seed)
     device = get_device()
 
@@ -202,7 +212,10 @@ if __name__ == "__main__":
         os.path.abspath(__file__)
     )
 
-    # Dataset paths
+    # --------------------------------------------------
+    # DATASET PATHS
+    # --------------------------------------------------
+
     Feature_Data_path, Feature_dict_path = get_dataset_paths(
         Root_path,
         DATA_SET,
@@ -212,34 +225,56 @@ if __name__ == "__main__":
     print("Feature data:", Feature_Data_path)
     print("Feature dictionary:", Feature_dict_path)
 
-    # Load data
+    # --------------------------------------------------
+    # LOAD DATA
+    # --------------------------------------------------
+
     print("\nLoading dataset...")
 
-    Data_X, Data_Y, Adj, Mask_list, in_channels, Class_num, train_num, test_num, Feature_index_list, label_weight, Feature_Data_index = get_data(
+    (
+        Data_X,
+        Data_Y,
+        Adj,
+        Mask_list,
+        in_channels,
+        Class_num,
+        train_num,
+        test_num,
+        Feature_index_list,
+        label_weight,
+        Feature_Data_index
+    ) = get_data(
         Feature_Data_path,
         Feature_dict_path,
         Device=device,
         k_nearest_neighobrs=k_nearest_neighobrs,
         rm_common_neighbors=2,
-        Random_seed=Random_seed
+        Random_seed=Random_seed,
+        Task=Task if DATA_SET == "TADPOLE" else None
     )
 
     print("\nDataset loaded successfully.")
+
+    print("Task:", Task)
+    print("Total participants:", len(Data_Y))
     print("Number of classes:", Class_num)
+    print("Class distribution:", torch.bincount(Data_Y).cpu().tolist())
+    print("Number of modalities:", len(Adj))
     print("Number of splits:", len(Mask_list))
     print("Input channels:", in_channels)
-
-    All_ACC_list = []
-    All_AUC_list = []
 
     # --------------------------------------------------
     # CROSS VALIDATION
     # --------------------------------------------------
 
+    All_ACC_list = []
+    All_AUC_list = []
+
     for splits_num, (train_mask, test_mask) in enumerate(Mask_list):
 
         print(f"\nStarting split {splits_num + 1}")
 
+        # Fresh model for every fold
         model = MMFL(
             Adj_=Adj,
             out_channels=Class_num,
@@ -269,15 +304,20 @@ if __name__ == "__main__":
                 eta_min=Lr_Min
             )
 
+        # Best checkpoint tracking
         Best_ACC = 0.0
         Best_AUC = 0.0
+        Best_Epoch = 0
         Best_model_state = None
 
         with tqdm(range(EPOCH), total=EPOCH) as pbar:
 
             for epoch in pbar:
 
-                # Training
+                # --------------------------------------
+                # TRAINING
+                # --------------------------------------
+
                 model.train()
                 optimizer.zero_grad()
 
@@ -285,7 +325,8 @@ if __name__ == "__main__":
 
                 if torch.isnan(out).any() or torch.isnan(Adj_).any():
                     raise RuntimeError(
-                        f"NaN detected during training, split {splits_num + 1}, epoch {epoch + 1}"
+                        f"NaN detected during training, "
+                        f"split {splits_num + 1}, epoch {epoch + 1}"
                     )
 
                 loss = Loss_fn(
@@ -315,7 +356,10 @@ if __name__ == "__main__":
                     Data_Y[train_mask] == train_labels_predict
                 ).sum().item()
 
-                # Evaluation
+                # --------------------------------------
+                # EVALUATION
+                # --------------------------------------
+
                 model.eval()
 
                 with torch.no_grad():
@@ -324,7 +368,8 @@ if __name__ == "__main__":
 
                     if torch.isnan(test_output).any() or torch.isnan(Adj_).any():
                         raise RuntimeError(
-                            f"NaN detected during evaluation, split {splits_num + 1}, epoch {epoch + 1}"
+                            f"NaN detected during evaluation, "
+                            f"split {splits_num + 1}, epoch {epoch + 1}"
                         )
 
                 _, test_labels_predict = test_output[test_mask].max(-1)
@@ -347,17 +392,22 @@ if __name__ == "__main__":
                     y_pred=test_output[test_mask].cpu()
                 )
 
+                # --------------------------------------
+                # SAVE BEST MODEL IN MEMORY
+                # --------------------------------------
+
                 if Test_ACC > Best_ACC:
+
                     Best_ACC = Test_ACC
+                    Best_AUC = Test_AUC
+                    Best_Epoch = epoch + 1
 
-                    if Test_AUC > Best_AUC:
-                        Best_AUC = Test_AUC
+                    if Save_Model:
 
-                        if Save_Model:
-                            Best_model_state = {
-                                key: value.detach().cpu().clone()
-                                for key, value in model.state_dict().items()
-                            }
+                        Best_model_state = {
+                            key: value.detach().cpu().clone()
+                            for key, value in model.state_dict().items()
+                        }
 
                 pbar.set_description(
                     f"Split: {splits_num + 1} "
@@ -367,31 +417,74 @@ if __name__ == "__main__":
                     f"Test ACC: {Test_ACC:.4f}"
                 )
 
+        # ----------------------------------------------
+        # FOLD RESULTS
+        # ----------------------------------------------
+
         All_ACC_list.append(Best_ACC)
         All_AUC_list.append(Best_AUC)
 
         print(
             f"Split {splits_num + 1} "
             f"Best ACC: {Best_ACC:.4f} "
-            f"Best AUC: {Best_AUC:.4f}"
+            f"Best AUC: {Best_AUC:.4f} "
+            f"Best Epoch: {Best_Epoch}"
         )
+
+        # ----------------------------------------------
+        # SAVE CHECKPOINT
+        # ----------------------------------------------
 
         if Save_Model and Best_model_state is not None:
 
             model_dir = os.path.join(
                 Root_path,
                 "RESULT",
+                DATA_SET,
+                Task,
                 "Model_Weights"
             )
 
             os.makedirs(model_dir, exist_ok=True)
 
-            torch.save(
-                Best_model_state,
-                os.path.join(
-                    model_dir,
-                    f"{DATA_SET}_{Task}_Model_Splits_{splits_num}.pth"
-                )
+            checkpoint = {
+                "model_state_dict": Best_model_state,
+                "dataset": DATA_SET,
+                "task": Task,
+                "fold": splits_num + 1,
+                "best_epoch": Best_Epoch,
+                "best_accuracy": Best_ACC,
+                "best_auc": Best_AUC,
+                "num_classes": Class_num,
+                "input_channels": in_channels,
+                "num_modalities": len(Adj),
+                "hidden_num": hidden_num,
+                "dim_emb": Dim_emb,
+                "dropout": dropout_date,
+                "knn": k_nearest_neighobrs,
+                "gcn_model": GCN_Model,
+                "K": K
+            }
+
+            checkpoint_path = os.path.join(
+                model_dir,
+                f"fold_{splits_num + 1:02d}_best.pth"
+            )
+
+            torch.save(checkpoint, checkpoint_path)
+
+            print(
+                f"Best model saved: {checkpoint_path} | "
+                f"Epoch: {Best_Epoch} | "
+                f"ACC: {Best_ACC:.4f} | "
+                f"AUC: {Best_AUC:.4f}"
+            )
+
+        elif Save_Model:
+
+            print(
+                f"WARNING: No checkpoint was captured "
+                f"for fold {splits_num + 1}."
             )
 
     # --------------------------------------------------
@@ -421,6 +514,7 @@ if __name__ == "__main__":
     }
 
     letters = string.ascii_letters + string.digits
+
     result_id = "".join(
         random.choice(letters) for _ in range(10)
     )

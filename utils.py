@@ -88,57 +88,150 @@ def count_elements(matrix):
     return label_weight
 
 
-def get_data(Feature_Data_path, Feature_dict_path, Device=None, k_nearest_neighobrs=7, rm_common_neighbors=2,
-             Random_seed=0):
-    if not Device:
+def get_data(
+    Feature_Data_path,
+    Feature_dict_path,
+    Device=None,
+    k_nearest_neighobrs=7,
+    rm_common_neighbors=2,
+    Random_seed=0,
+    Task=None
+):
+    if Device is None:
         Device = torch.device('cpu')
 
-    Feature_dict = np.load(Feature_dict_path, allow_pickle=True).item()
-    Feature_Data = pd.read_csv(Feature_Data_path, low_memory=False)
+    # Load feature dictionary and dataset
+    Feature_dict = np.load(
+        Feature_dict_path,
+        allow_pickle=True
+    ).item()
 
+    Feature_Data = pd.read_csv(
+        Feature_Data_path,
+        low_memory=False
+    )
+
+    # TADPOLE task-specific class selection
+    task_labels = {
+        "SMCI_PMCI": [3, 4],
+        "AD_CN_SMCI": [1, 2, 3],
+        "AD_CN_SMCI_PMCI": [1, 2, 3, 4]
+    }
+
+    if Task is not None:
+        if Task not in task_labels:
+            raise ValueError(
+                f"Unsupported TADPOLE task: {Task}"
+            )
+
+        selected_labels = task_labels[Task]
+
+        Feature_Data = Feature_Data[
+            Feature_Data.iloc[:, -1].isin(selected_labels)
+        ].copy()
+
+        # Remap labels consecutively from 0
+        label_mapping = {
+            original_label: new_label
+            for new_label, original_label
+            in enumerate(selected_labels)
+        }
+
+        Feature_Data.iloc[:, -1] = (
+            Feature_Data.iloc[:, -1].map(label_mapping)
+        )
+
+    # Shuffle selected participants
     Feature_Data = Feature_Data.sample(
-    frac=1,
-    random_state=Random_seed
+        frac=1,
+        random_state=Random_seed
     ).reset_index(drop=True)
+
     Data_X = Feature_Data.iloc[:, :-1]
-    Data_Y = Feature_Data.iloc[:, -1] - 1
+    Data_Y = Feature_Data.iloc[:, -1].astype(int)
 
     Feature_Data_index = Feature_Data.index.tolist()
 
+    # Construct modality-specific adjacency matrices
     Data_Adj_list = []
+
     for key, value in Feature_dict.items():
-        Adj_ = feature_to_adj(Data_X[value].values, k_nearest_neighobrs=k_nearest_neighobrs,
-                              rm_common_neighbors=rm_common_neighbors)
+        Adj_ = feature_to_adj(
+            Data_X[value].values,
+            k_nearest_neighobrs=k_nearest_neighobrs,
+            rm_common_neighbors=rm_common_neighbors
+        )
+
         Data_Adj_list.append(torch.from_numpy(Adj_))
+
     Adj = torch.stack(Data_Adj_list)
 
-    Data_X = torch.from_numpy(Data_X.values).float()
-    Data_Y = torch.from_numpy(Data_Y.values).long()
+    # Convert to tensors
+    Data_X = torch.from_numpy(
+        Data_X.values
+    ).float()
 
-    Mask_list = Get_Mask(Data_X, Data_Y, Device, n_splits=10, random_seed=Random_seed)
+    Data_Y = torch.from_numpy(
+        Data_Y.values
+    ).long()
+
+    # Stratified 10-fold cross-validation
+    Mask_list = Get_Mask(
+        Data_X,
+        Data_Y,
+        Device,
+        n_splits=10,
+        random_seed=Random_seed
+    )
 
     Data_X = Data_X.to(Device)
     Data_Y = Data_Y.to(Device)
-    Adj = Adj.float()
-    Adj = Adj.to(Device)
+
+    Adj = Adj.float().to(Device)
 
     in_channels = Data_X.shape[1]
     Class_num = len(torch.unique(Data_Y))
 
-    train_num = [Mask_[0].int().sum().item() for Mask_ in Mask_list]
-    test_num = [Mask_[1].int().sum().item() for Mask_ in Mask_list]
+    train_num = [
+        Mask_[0].int().sum().item()
+        for Mask_ in Mask_list
+    ]
 
-    Col_to_index_dict = {col: idx for idx, col in enumerate(Feature_Data.columns)}
+    test_num = [
+        Mask_[1].int().sum().item()
+        for Mask_ in Mask_list
+    ]
+
+    Col_to_index_dict = {
+        col: idx
+        for idx, col in enumerate(Feature_Data.columns)
+    }
+
     Feature_index_list = []
+
     for key, value in Feature_dict.items():
-        Feature_index_list.append([Col_to_index_dict[col] for col in value])
+        Feature_index_list.append([
+            Col_to_index_dict[col]
+            for col in value
+        ])
 
-    label_weight = count_elements(Data_Y.cpu().numpy())
-    label_weight = label_weight.float()
+    label_weight = count_elements(
+        Data_Y.cpu().numpy()
+    ).float()
 
-    return Data_X, Data_Y, Adj, Mask_list, in_channels, Class_num, train_num, test_num, Feature_index_list, label_weight.to(
-        Device), Feature_Data_index
-
+    return (
+        Data_X,
+        Data_Y,
+        Adj,
+        Mask_list,
+        in_channels,
+        Class_num,
+        train_num,
+        test_num,
+        Feature_index_list,
+        label_weight.to(Device),
+        Feature_Data_index
+    )
 
 
 def get_auc(y_true, y_pred):
